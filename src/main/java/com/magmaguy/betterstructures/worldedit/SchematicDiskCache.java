@@ -87,6 +87,49 @@ public final class SchematicDiskCache {
         if (!cacheFolder.isDirectory() && !cacheFolder.mkdirs())
             Logger.warn("Could not create the schematic cache folder; schematics will be re-converted every start.");
         this.cacheIndex = indexCacheFolder(cacheFolder);
+        this.snapshotFolder = new File(cacheFolder, SNAPSHOT_FOLDER_NAME);
+        removeAbandonedSnapshots(snapshotFolder);
+    }
+
+    /**
+     * Snapshots live under the plugin's own data folder rather than the JVM temp directory. Hosted
+     * panels (Pterodactyl and its forks) give /tmp a small tmpfs of its own, often 100 MB, that
+     * other plugins fill with extracted native libraries; it is not counted by the panel's disk
+     * meter, so a full /tmp failed every schematic with "No space left on device" while the panel
+     * showed the disk nearly empty. Indexing and pruning ignore directory entries, so the
+     * subfolder does not disturb the cache itself.
+     */
+    private static final String SNAPSHOT_FOLDER_NAME = "snapshots";
+    private static final long ABANDONED_SNAPSHOT_AGE_MILLIS = TimeUnit.HOURS.toMillis(1);
+
+    private final File snapshotFolder;
+
+    /**
+     * Creates the owned copy of a schematic, in the snapshot folder when it can be used and in the
+     * JVM temp directory otherwise.
+     */
+    static Path createSnapshotFile(File snapshotFolder, String suffix) throws IOException {
+        if (snapshotFolder.isDirectory() || snapshotFolder.mkdirs()) {
+            try {
+                return Files.createTempFile(snapshotFolder.toPath(), "source-", suffix);
+            } catch (IOException ignored) {
+                //Fall through to the JVM temp directory, which may still have room.
+            }
+        }
+        return Files.createTempFile("betterstructures-source-", suffix);
+    }
+
+    /**
+     * Snapshots are deleted as soon as they are parsed, so any left over were abandoned by a start
+     * that was killed mid-load. Only old ones are removed, so a load still running elsewhere keeps
+     * its files.
+     */
+    static void removeAbandonedSnapshots(File snapshotFolder) {
+        File[] snapshots = snapshotFolder.listFiles();
+        if (snapshots == null) return;
+        long cutoff = System.currentTimeMillis() - ABANDONED_SNAPSHOT_AGE_MILLIS;
+        for (File snapshot : snapshots)
+            if (snapshot.isFile() && snapshot.lastModified() < cutoff) snapshot.delete();
     }
 
     /**
@@ -115,7 +158,7 @@ public final class SchematicDiskCache {
         try {
             BasicFileAttributes attributes = Files.readAttributes(schematicFile.toPath(), BasicFileAttributes.class);
             String suffix = schematicFile.getName().endsWith(".schematic") ? ".schematic" : ".schem";
-            snapshot = Files.createTempFile("betterstructures-source-", suffix);
+            snapshot = createSnapshotFile(snapshotFolder, suffix);
             MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
             MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
             long size = 0;
