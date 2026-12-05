@@ -14,6 +14,9 @@ import org.bukkit.Material;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Bisected;
+import org.bukkit.block.data.type.Ladder;
+import org.bukkit.block.data.type.Lantern;
+import org.bukkit.block.data.type.Snow;
 import org.bukkit.block.data.type.Stairs;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.Vector;
@@ -23,9 +26,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.block.BlockMock;
 import org.mockbukkit.mockbukkit.world.ChunkMock;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -123,6 +128,51 @@ final class SchematicPasteStatesTest {
     }
 
     @Test
+    void blocksThatHangOnANeighbourPasteAfterTheirSupport() {
+        Location origin = new Location(world, 16, 70, 16);
+        // A wall sign facing west hangs on the block east of it, the next column; a ceiling button on the block
+        // above it in its own column. The cursor reaches both before their supports.
+        BaseBlock sign = block("spruce_wall_sign", "[facing=west,waterlogged=false]", false, true);
+        BaseBlock ceiling = block("oak_button", "[face=ceiling,facing=north,powered=false]", false, false);
+        BaseBlock floor = block("oak_button", "[face=floor,facing=north,powered=false]", false, false);
+        Map<BlockVector3, BaseBlock> blocks = new HashMap<>();
+        blocks.put(BlockVector3.at(0, 0, 0), sign);
+        blocks.put(BlockVector3.at(1, 0, 0), stone);
+        blocks.put(BlockVector3.at(0, 1, 0), ceiling);
+        blocks.put(BlockVector3.at(1, 1, 0), floor);
+        blocks.put(BlockVector3.at(0, 2, 0), planks);
+        blocks.put(BlockVector3.at(1, 2, 0), planks);
+        List<String> order = new ArrayList<>();
+        ((LoadedWorld) world).placements = order;
+
+        paste(origin, blocks, BlockVector3.at(2, 3, 1));
+
+        assertEquals(1, completions);
+        assertEquals(List.of("OAK_PLANKS 0,2,0", "STONE 1,0,0", "OAK_BUTTON 1,1,0", "OAK_PLANKS 1,2,0",
+                "SPRUCE_WALL_SIGN 0,0,0", "OAK_BUTTON 0,1,0"), order,
+                "The wall sign and the ceiling button come after every other block; the floor button keeps its place");
+    }
+
+    @Test
+    void hangingBlocksAreThoseHeldFromTheSideOrAbove() {
+        Lantern hanging = mock(Lantern.class), standing = mock(Lantern.class);
+        when(hanging.isHanging()).thenReturn(true);
+        assertTrue(Schematic.hangsOnNeighbor(hanging));
+        assertFalse(Schematic.hangsOnNeighbor(standing));
+        assertTrue(Schematic.hangsOnNeighbor(mock(Ladder.class)));
+        assertTrue(Schematic.hangsOnNeighbor(server.createBlockData("minecraft:oak_button[face=wall,facing=north]")));
+        assertFalse(Schematic.hangsOnNeighbor(server.createBlockData("minecraft:oak_button[face=floor,facing=north]")));
+        assertFalse(Schematic.hangsOnNeighbor(server.createBlockData("minecraft:oak_sign[rotation=0]")),
+                "A standing sign rests on the block below, which its column places first");
+        BlockData snow = mock(Snow.class);
+        when(snow.getMaterial()).thenReturn(Material.SNOW);
+        assertFalse(Schematic.hangsOnNeighbor(snow));
+        BlockData banner = mock(BlockData.class);
+        when(banner.getMaterial()).thenReturn(Material.CYAN_WALL_BANNER);
+        assertTrue(Schematic.hangsOnNeighbor(banner));
+    }
+
+    @Test
     void onlyBlockEntityDataPastesThroughWorldEdit() {
         assertFalse(Schematic.pastesThroughWorldEdit(block("oak_stairs", false, true), Material.OAK_STAIRS),
                 "Stairs carry no block-entity data");
@@ -198,6 +248,20 @@ final class SchematicPasteStatesTest {
 
     /** Every chunk is loaded; MockBukkit's chunks do not implement plugin chunk tickets. */
     private static final class LoadedWorld extends WorldMock {
+        /** When set, each block placed through setBlockData, in order, as "MATERIAL x,y,z" from (16, 70, 16). */
+        private List<String> placements;
+        private final Map<String, BlockMock> recording = new HashMap<>();
+
+        @Override public BlockMock getBlockAt(int x, int y, int z) {
+            if (placements == null) return super.getBlockAt(x, y, z);
+            return recording.computeIfAbsent(x + "," + y + "," + z, key -> new BlockMock(Material.AIR, new Location(this, x, y, z)) {
+                @Override public void setBlockData(BlockData data) {
+                    placements.add(data.getMaterial() + " " + (x - 16) + "," + (y - 70) + "," + (z - 16));
+                    super.setBlockData(data);
+                }
+            });
+        }
+
         @Override public boolean isChunkLoaded(int x, int z) { return true; }
 
         @Override public ChunkMock getChunkAt(int x, int z) {

@@ -24,7 +24,19 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.TileState;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.FaceAttachable;
+import org.bukkit.block.data.type.Bell;
+import org.bukkit.block.data.type.Cocoa;
+import org.bukkit.block.data.type.CoralWallFan;
+import org.bukkit.block.data.type.HangingSign;
+import org.bukkit.block.data.type.Ladder;
+import org.bukkit.block.data.type.Lantern;
+import org.bukkit.block.data.type.PointedDripstone;
+import org.bukkit.block.data.type.TripwireHook;
+import org.bukkit.block.data.type.WallHangingSign;
+import org.bukkit.block.data.type.WallSign;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
@@ -141,6 +153,37 @@ public class Schematic {
             }
             return blockData;
         }
+
+        private boolean hangsOnNeighbor() {
+            if (hangs == null) {
+                BlockData data = blockData();
+                hangs = data != null && Schematic.hangsOnNeighbor(data);
+            }
+            return hangs;
+        }
+
+        private Boolean hangs;
+    }
+
+    /**
+     * Whether a block hangs on a neighbour beside or above it: a wall sign, ladder, hanging lantern, wall button.
+     * A paste fills each column from the bottom, one column after another, so such a support is often placed
+     * after the block it holds. Until then the block hangs on whatever the terrain has there, and a terrain block
+     * that gives way meanwhile (a snow layer losing the ground under it) pops it off. These blocks are pasted
+     * last instead, once every support is in place. A block that stands on the one below is already safe.
+     */
+    static boolean hangsOnNeighbor(BlockData data) {
+        if (data instanceof Lantern lantern) return lantern.isHanging();
+        if (data instanceof FaceAttachable attachable)
+            return attachable.getAttachedFace() != FaceAttachable.AttachedFace.FLOOR;
+        if (data instanceof Bell bell) return bell.getAttachment() != Bell.Attachment.FLOOR;
+        if (data instanceof PointedDripstone dripstone) return dripstone.getVerticalDirection() == BlockFace.DOWN;
+        if (data instanceof WallSign || data instanceof HangingSign || data instanceof WallHangingSign
+                || data instanceof Ladder || data instanceof TripwireHook || data instanceof CoralWallFan
+                || data instanceof Cocoa) return true;
+        String name = data.getMaterial().name();
+        return name.endsWith("_WALL_BANNER") || name.endsWith("WALL_TORCH")
+                || name.equals("VINE") || name.equals("GLOW_LICHEN");
     }
 
     /**
@@ -159,7 +202,8 @@ public class Schematic {
             Function<Boolean, Material> pedestalMaterialProvider,
             Map<BlockState, PreparedState> states,
             BlockVector3 min,
-            PasteCoordinate coordinate) {
+            PasteCoordinate coordinate,
+            List<PasteCoordinate> hangingBlocks) {
         int x = coordinate.x();
         int y = coordinate.y();
         int z = coordinate.z();
@@ -185,6 +229,11 @@ public class Schematic {
             // Large schematics contain mostly empty volume. Avoid creating and
             // queuing an AIR BlockData object when the destination is already
             // air; interior air still carves existing terrain below.
+            return;
+        }
+        if (hangingBlocks != null && prepared.hangsOnNeighbor()) {
+            // Pasted after every other block of the clipboard, when its support is there.
+            hangingBlocks.add(coordinate);
             return;
         }
 
@@ -415,6 +464,9 @@ public class Schematic {
         private final PasteChunkReadiness chunks;
         // Bounded by the clipboard's distinct states; lives only as long as this paste.
         private final Map<BlockState, PreparedState> states = new HashMap<>();
+        // Blocks that hang on a neighbour, pasted after the cursor's pass; see hangsOnNeighbor.
+        private final List<PasteCoordinate> hangingBlocks = new ArrayList<>();
+        private int hangingPasted;
         private final Runnable onComplete;
         private final BlockVector3 minimum;
         private boolean surveyed;
@@ -446,8 +498,14 @@ public class Schematic {
                 if (!chunks.readyAll(x, z, x + cursor.width - 1, z + cursor.depth - 1)) return false;
                 surveyed = true;
             }
-            return chunks.ready(Location.locToBlock(adjustedLocation.getX() + cursor.x),
-                    Location.locToBlock(adjustedLocation.getZ() + cursor.z));
+            int nextX = cursor.x, nextZ = cursor.z;
+            if (!cursor.hasNext()) {
+                PasteCoordinate hanging = hangingBlocks.get(hangingPasted);
+                nextX = hanging.x();
+                nextZ = hanging.z();
+            }
+            return chunks.ready(Location.locToBlock(adjustedLocation.getX() + nextX),
+                    Location.locToBlock(adjustedLocation.getZ() + nextZ));
         }
 
         @Override public String label() {
@@ -458,16 +516,22 @@ public class Schematic {
         @Override public void close() {
             chunks.close();
             states.clear();
+            hangingBlocks.clear();
         }
 
         @Override
         public boolean hasNext() {
-            return cursor.hasNext();
+            return cursor.hasNext() || hangingPasted < hangingBlocks.size();
         }
 
         @Override
         public void pasteNext() {
-            pasteClipboardBlock(clipboard, adjustedLocation, pedestalMaterialProvider, states, minimum, cursor.next());
+            if (cursor.hasNext())
+                pasteClipboardBlock(clipboard, adjustedLocation, pedestalMaterialProvider, states, minimum, cursor.next(),
+                        hangingBlocks);
+            else
+                pasteClipboardBlock(clipboard, adjustedLocation, pedestalMaterialProvider, states, minimum,
+                        hangingBlocks.get(hangingPasted++), null);
         }
 
         @Override
