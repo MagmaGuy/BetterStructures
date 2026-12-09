@@ -55,23 +55,40 @@ public final class WorldEditCompatibility {
      * @return true if the failure was WorldEdit's and has been reported
      */
     public static boolean report(Throwable failure, File schematic) {
+        return report(failure, schematic.getPath(), "Schematic: ", "load schematics", "reading the schematic");
+    }
+
+    /**
+     * Logs the WorldEdit warning if WorldEdit caused this paste to fail. A WorldEdit build made for an older
+     * Minecraft version can read a schematic and still fail while placing its blocks: WorldEdit 7.4.6 runs its
+     * 26.3 code on Minecraft 26.4 and throws on the first chest or sign.
+     *
+     * @param failure what was thrown while pasting
+     * @param paste   the paste as the admin knows it
+     * @return true if the failure was WorldEdit's and has been reported
+     */
+    public static boolean reportPaste(Throwable failure, String paste) {
+        return report(failure, paste, "Paste:     ", "paste structures", "placing the structure");
+    }
+
+    private static boolean report(Throwable failure, String subject, String subjectLabel, String cannot, String during) {
         StackTraceElement origin = worldEditOrigin(failure);
         if (origin == null) return false;
-        Fault fault = new Fault(schematic.getPath(), origin.getClassName() + "." + origin.getMethodName(), describe(failure));
+        Fault fault = new Fault(subject, origin.getClassName() + "." + origin.getMethodName(), describe(failure));
         if (!firstFault.compareAndSet(null, fault)) {
             log().severe("WorldEdit also failed on " + fault.schematic() + " (" + fault.exception() + ").");
             return true;
         }
         List<String> lines = new ArrayList<>();
-        lines.add("BetterStructures can't load schematics because of " + worldEditName() + ".");
+        lines.add("BetterStructures can't " + cannot + " because of " + worldEditName() + ".");
         lines.add("This is a " + worldEditName() + " problem, not a BetterStructures bug.");
         lines.add("");
         lines.add("Installed: " + worldEditName() + " " + worldEditVersion());
         lines.add("Server:    " + serverDescription());
-        lines.add("Schematic: " + fault.schematic());
+        lines.add(subjectLabel + fault.schematic());
         lines.add("Failed in: " + fault.origin() + " (" + fault.exception() + ")");
         lines.add("");
-        lines.add(worldEditName() + "'s code for this Minecraft version failed while reading the schematic.");
+        lines.add(worldEditName() + "'s code for this Minecraft version failed while " + during + ".");
         lines.add("Update " + worldEditName() + " to its newest build for Minecraft " + Bukkit.getBukkitVersion().split("-")[0]
                 + " and restart the server:");
         lines.add("  " + downloadUrl());

@@ -352,8 +352,11 @@ public class Schematic {
                             cancel();
                             processNextPaste();
                         } catch (Throwable throwable) {
-                            Logger.warn("Failed while pasting a BetterStructures schematic: " + throwable.getMessage());
-                            throwable.printStackTrace();
+                            // A WorldEdit build for another Minecraft version gets its own console box, once.
+                            if (!WorldEditCompatibility.reportPaste(throwable, operation.label())) {
+                                Logger.warn("Failed while pasting a BetterStructures schematic: " + throwable.getMessage());
+                                throwable.printStackTrace();
+                            }
                             abortActivePaste();
                             cancel();
                             processNextPaste();
