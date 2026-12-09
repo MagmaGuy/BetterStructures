@@ -11,7 +11,11 @@ public class WorldInitializer {
     public static World generateWorld(String worldName, Player player) {
         WorldCreator worldCreator = new WorldCreator(worldName);
         worldCreator.environment(World.Environment.NORMAL);
-        worldCreator.keepSpawnInMemory(false);
+        try {
+            worldCreator.keepSpawnInMemory(false);
+        } catch (NoSuchMethodError removed) {
+            // Paper 26.x removed the setting together with spawn chunks; there is nothing to turn off.
+        }
         // MagmaCore's void generator lives outside this plugin's class loader, so a world that
         // outlasts a restart-free update does not keep the replaced copy of BetterStructures loaded.
         worldCreator.generator(TemporaryWorldManager.voidGenerator());
